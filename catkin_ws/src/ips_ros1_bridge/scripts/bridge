@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+"""``rosrun ips_ros1_bridge bridge [--device <dev>] [--id <id>] [--enu]``.
+
+Same as ``python3 -m ips_ros1_bridge``; ``--help`` lists the flags.
+"""
+
+import sys
+
+from ips_ros1_bridge.__main__ import main
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>ips_msgs</name>
+  <version>0.1.0</version>
+  <description>
+    ROS 1 mirrors of the ws-ips custom protobuf messages (messages/custom/*.proto,
+    package swarmbotix.custom): CubePoses, CubePose, MarkerDetections,
+    MarkerDetection, Vec3, Quat, Mat3. Same message names, field names and field
+    order as the .proto files, so ips_ros1_bridge converts them by field name.
+  </description>
+  <maintainer email="hylee101001@gmail.com">el</maintainer>
+  <license>TODO</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+  <build_depend>message_generation</build_depend>
+  <exec_depend>message_runtime</exec_depend>
+</package>

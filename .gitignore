@@ -1,0 +1,17 @@
+# catkin output of catkin_ws/ (catkin_make, catkin build); catkin_make also
+# links catkin_ws/src/CMakeLists.txt to its toplevel.cmake
+catkin_ws/build/
+catkin_ws/devel/
+catkin_ws/install/
+catkin_ws/logs/
+catkin_ws/src/CMakeLists.txt
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# Editor and local overrides
+.vscode/
+.env

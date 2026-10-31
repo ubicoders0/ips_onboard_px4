@@ -1,0 +1,33 @@
+# ips_ros1_bridge container. From the repository root:
+#   docker compose build
+#   docker compose run --rm bridge [--device elcom] [--enu]   (Ctrl+C stops it)
+#   docker compose up -d                                       (no flags; use env vars)
+#   docker compose down --remove-orphans
+# Arguments after the service name replace `command:`, so they reach the
+# entrypoint, which hands them to `rosrun ips_ros1_bridge bridge`.
+services:
+  bridge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ips_ros1_bridge:latest
+    entrypoint: [/app/entrypoint.sh]
+    init: true             # forwards SIGTERM so the entrypoint can stop its roscore
+    network_mode: host     # Zenoh peers/router and the ROS master on the host LAN
+    # Host device nodes (serial links to the flight controller, USB) are
+    # visible in the container; privileged plus the dialout group give the
+    # non-root container user access to them.
+    volumes:
+      - /dev:/dev
+    privileged: true
+    group_add:
+      - dialout
+    # Passed through by name: a variable unset on the host stays unset in the
+    # container (also in `docker compose exec` shells, which skip the
+    # entrypoint), so the defaults apply. The entrypoint drops empty values.
+    environment:
+      IPS_DEVICE:
+      ZENOH_CONNECT:
+      ROS_MASTER_URI:
+      ROS_IP:
+      ROS_HOSTNAME:
