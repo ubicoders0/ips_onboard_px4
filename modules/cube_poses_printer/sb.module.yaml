@@ -1,0 +1,18 @@
+# sb module manifest (sb 0.8.0+). Subscribes to the fused cube poses that
+# ws-ips's ips_track publishes over zenoh and prints them.
+module: cube_poses_printer
+language: rust
+sb: ">=0.8"
+description: prints custom/CubePoses frames from the ws_ips tracker
+scripts:
+  # The Cargo package is cube_poses_printer, not the module name, so the
+  # default `target/release/{module}` would miss the binary.
+  start: "target/release/cube_poses_printer{exe} {args}"
+subscribers:
+  # Bare topic on purpose: the publisher lives in another workspace (ws_ips,
+  # module ips_track, possibly another device). main() overrides `full` at
+  # startup to <device>/ws_ips/ips_track/zenoh/cube_poses, with the device
+  # taken from IPS_DEVICE (default `*`, any device).
+  cube_poses:
+    type: ros2/custom/CubePoses
+    transport: zenoh

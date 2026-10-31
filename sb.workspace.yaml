@@ -1,0 +1,12 @@
+# sb workspace ips_onboard (sb 0.8.0+). One module, this repository itself.
+# `sb install .` registers it, imports messages/custom/ into the vault (use
+# --force when the vault copy differs) and regenerates swarmbotix_io/.
+name: ips_onboard
+sb: ">=0.8"
+modules:
+  cube_poses_printer: modules/cube_poses_printer
+messages:
+  custom:
+    style: ros2
+    path: messages/custom
+    backends: [proto]

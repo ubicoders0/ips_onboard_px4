@@ -1,0 +1,4 @@
+# Flow "default": `sb up` builds and starts the printer in tmux session
+# sb-ips_onboard. The publisher (ws_ips/ips_track) is not part of this
+# workspace, so there is no wire to declare here.
+nodes: [cube_poses_printer]
