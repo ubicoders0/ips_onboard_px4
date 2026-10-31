@@ -1,0 +1,8 @@
+# The build context is the repository root (compose.yaml: context .).
+# Keep VCS data and colcon / Python output out of it.
+.git
+ros2_ws/build
+ros2_ws/install
+ros2_ws/log
+**/__pycache__
+**/.pytest_cache

@@ -1,0 +1,33 @@
+# ips_ros2_bridge container. From the repository root:
+#   docker compose build
+#   docker compose run --rm bridge [--device elcom] [--enu]   (Ctrl+C stops it)
+#   docker compose up                                          (no flags; use env vars)
+#   docker compose down --remove-orphans
+# Arguments after the service name replace `command:`, so they reach the
+# entrypoint, which hands them to the bridge (the `bridge` executable of
+# ips_ros2_bridge, i.e. what `ros2 run ips_ros2_bridge bridge` starts).
+services:
+  bridge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ips_ros2_bridge:latest
+    entrypoint: [/app/entrypoint.sh]
+    init: true             # init process forwards signals to the bridge
+    network_mode: host     # zenoh scouting and DDS discovery on the host's interfaces
+    # Host device nodes (serial links to the flight controller, USB) are
+    # visible in the container; privileged plus the dialout group give the
+    # non-root container user access to them.
+    volumes:
+      - /dev:/dev
+    privileged: true
+    group_add:
+      - dialout
+    ipc: host              # DDS shared memory with ROS 2 processes on the host
+    # Passed through by name: a variable unset on the host stays unset in the
+    # container (no empty string, no compose warning), so the bridge's own
+    # defaults apply (IPS_DEVICE `*`, multicast scouting, ROS domain 0).
+    environment:
+      IPS_DEVICE:
+      ZENOH_CONNECT:
+      ROS_DOMAIN_ID:
