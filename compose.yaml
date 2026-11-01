@@ -5,7 +5,7 @@
 #   docker compose up -d                                       (bridge only; no flags, use env vars)
 #   docker compose up -d onboard                               (bridge --enu + ips_to_mavros)
 #   docker compose up -d mavros                                (MAVROS; UNTESTED, see below)
-#   docker compose down --remove-orphans
+#   docker compose --profile onboard --profile mavros down --remove-orphans   (stops every service, profiled ones too)
 # Arguments after the service name replace `command:`, so they reach the
 # entrypoint: options (`--device ...`) go to `rosrun ips_ros1_bridge bridge`,
 # anything else is run as the command (`docker compose run --rm bridge bash`).
