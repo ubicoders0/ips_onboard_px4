@@ -1,6 +1,6 @@
 # messages
 
-Verbatim copies of the two payload messages the IPS pipeline carries over zenoh.
+Verbatim copies of the two payload messages the IPS pipeline carries over Zenoh.
 The source of truth is https://github.com/ubicoders/ws-ips `messages/custom/`;
 when that repository changes a `.proto`, copy it here again and rebuild.
 
@@ -13,7 +13,7 @@ two files into the local sb vault (`~/.swarmbotix/messages/ros2/message_definiti
 That copy is for the sb tooling only: `sb io` needs the type to generate
 `swarmbotix_io/`, and `sb topic listen` decodes frames against it.
 
-| File | Message | Published by (ws-ips) | Key |
+| File | Messages | Published by (ws-ips) | Zenoh key |
 |---|---|---|---|
 | `custom/MarkerDetections.proto` | `Vec3`, `Quat`, `MarkerDetection`, `MarkerDetections` | `ips_detect` | `<device>/ws_ips/ips_detect-sbNN/zenoh/markers` |
 | `custom/CubePoses.proto` | `Mat3`, `CubePose`, `CubePoses` | `ips_track` | `<device>/ws_ips/ips_track/zenoh/cube_poses` |
