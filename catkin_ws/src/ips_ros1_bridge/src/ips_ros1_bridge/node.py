@@ -4,13 +4,25 @@ Per Zenoh sample (key ``<device>/ws_ips/<module>[-<instance>]/zenoh/<topic>``):
 
 - raw mirror on ``/ips/<topic>`` (singleton module) or
   ``/ips/<topic>/<instance>`` (instanced module), typed as the resolved ROS
-  class (``ips_msgs/CubePoses``, ``ips_msgs/MarkerDetections``, ...), always in
-  the publisher's frame;
+  class (``ips_msgs/CubePoses``, ``ips_msgs/MarkerDetections``, ...). Values
+  are copied unchanged, in the axis convention the publisher names in
+  ``CubePoses.frame`` (``RDF``, the board frame, when the field is empty);
 - for ``custom/CubePoses`` only, per alive cube: ``/ips/cube_<id>/pose``
   (geometry_msgs/PoseStamped), ``/ips/cube_<id>/velocity``
-  (geometry_msgs/TwistStamped, only when the tracker sets velocity) and the tf
-  ``<world> -> cube_<id>``, where ``<world>`` is ``ips_world`` (IPS RDF) or,
-  with ``--enu``, ``ips_enu``.
+  (geometry_msgs/TwistStamped, linear only, when the tracker sets velocity)
+  and the tf ``<world> -> cube_<id>``. Each message is first relabelled from
+  the convention its ``frame`` field names (RDF, FRU or FRD) into FRD, as on
+  the ros2 branch (see ``frames``):
+
+  * default: FRD world and FRD cube body, frame id ``ips_frd``;
+  * ``--enu``: ENU world and ``base_link`` body (x forward, y left, z up),
+    frame id ``ips_enu``, the convention MAVROS's ``/mavros/vision_pose/pose``
+    expects (``ips_mavros_link`` forwards it there).
+
+  The label is logged when first seen and whenever it changes. A message with
+  an unknown label gets no derived output; a warning is logged when such a
+  label appears and every such message is counted as ``unknown_frame`` in the
+  5 s summary.
 
 Zenoh callbacks only enqueue; this module's main loop decodes and publishes,
 so all ROS publishing happens on one thread, in arrival order.
@@ -29,8 +41,9 @@ from .convert import TypeResolver, pb_to_ros
 from .zenoh_io import TopicKey, ZenohInput, parse_key, protobuf_type, subscription_key
 
 CUBE_POSES_TYPE = "ros2/custom/CubePoses"
-WORLD_FRAME = "ips_world"
-ENU_FRAME = "ips_enu"
+FRD_FRAME = "ips_frd"  # derived outputs, default: FRD world, FRD cube body
+ENU_FRAME = "ips_enu"  # derived outputs with --enu: ENU world, base_link (FLU) cube body
+UNKNOWN_FRAME_COUNT = "unknown_frame"  # summary key: CubePoses with an unknown label
 SUMMARY_PERIOD_S = 5.0
 
 
@@ -55,13 +68,14 @@ class Bridge(object):
     def __init__(self, enu):
         # type: (bool) -> None
         self._enu = enu
-        self._world = ENU_FRAME if enu else WORLD_FRAME
+        self._world = ENU_FRAME if enu else FRD_FRAME
         self._resolver = TypeResolver(warn=rospy.logwarn)
         self._pubs = {}  # type: Dict[str, rospy.Publisher]
         self._counts = {}  # type: Dict[str, int]
         self._seen = set()  # type: Set[str]
         self._warned = set()  # type: Set[Any]
         self._tf = None  # type: Optional[tf2_ros.TransformBroadcaster]
+        self._cube_frame = None  # type: Optional[str]  # CubePoses.frame last seen, as sent
 
     def handle(self, key_str, encoding, payload):
         # type: (str, str, bytes) -> None
@@ -93,20 +107,68 @@ class Bridge(object):
         if type_name == CUBE_POSES_TYPE:
             self._publish_cubes(pb_msg)
 
+    def _cube_label(self, frame):
+        # type: (Any) -> Optional[str]
+        """Validated ``CubePoses.frame`` of one message, or None if unknown.
+
+        Logs the label when it is first seen or changes (a warning for an
+        unknown one); counts every message with an unknown label.
+        """
+        if frame.frame != self._cube_frame:
+            self._cube_frame = frame.frame
+            try:
+                label = frames.normalize_label(frame.frame)
+            except ValueError as exc:
+                rospy.logwarn("%s: no derived cube outputs until it is one of them", exc)
+            else:
+                rospy.loginfo(
+                    "cube poses arrive as %s (CubePoses.frame %r); derived outputs in %s",
+                    label,
+                    frame.frame,
+                    self.world_description(),
+                )
+        try:
+            return frames.normalize_label(frame.frame)
+        except ValueError:
+            self._counts[UNKNOWN_FRAME_COUNT] = self._counts.get(UNKNOWN_FRAME_COUNT, 0) + 1
+            return None
+
+    def world_description(self):
+        # type: () -> str
+        if self._enu:
+            return "%s (ENU world, base_link body: x forward, y left, z up)" % ENU_FRAME
+        return "%s (FRD world and body: x forward, y right, z down)" % FRD_FRAME
+
+    def _to_output(self, label, v=None, q=None):
+        # type: (str, Optional[frames.Vec3], Optional[frames.Quat]) -> Any
+        """Relabel a vector and/or quaternion from ``label`` into the output frame."""
+        if v is not None:
+            v = frames.to_frd_vec(label, v)
+            if self._enu:
+                v = frames.frd_to_enu_vec(v)
+        if q is not None:
+            q = frames.to_frd_quat(label, q)
+            if self._enu:
+                q = frames.frd_to_enu_quat(q)
+        return v, q
+
     def _publish_cubes(self, frame):
         # type: (Any) -> None
-        """Per alive cube: pose, velocity (when set) and tf, in the world frame."""
+        """Per alive cube: pose, velocity (when set) and tf, in the output frame."""
+        label = self._cube_label(frame)
+        if label is None:
+            return
         stamp = rospy.Time(frame.stamp_sec, frame.stamp_nanosec)
         transforms = []  # type: List[TransformStamped]
         for cube in frame.cubes:
             # Stale cubes have their pose cleared; never publish them.
             if not (cube.alive and cube.HasField("position") and cube.HasField("orientation")):
                 continue
-            p = (cube.position.x, cube.position.y, cube.position.z)
-            q = (cube.orientation.x, cube.orientation.y, cube.orientation.z, cube.orientation.w)
-            if self._enu:
-                p = frames.rdf_to_enu_vector(p)
-                q = frames.rdf_to_enu_quaternion(q)
+            p, q = self._to_output(
+                label,
+                (cube.position.x, cube.position.y, cube.position.z),
+                (cube.orientation.x, cube.orientation.y, cube.orientation.z, cube.orientation.w),
+            )
             prefix = "/ips/cube_%d" % cube.cube_id
 
             pose = PoseStamped()
@@ -118,9 +180,7 @@ class Bridge(object):
             self._publish(prefix + "/pose", PoseStamped, pose)
 
             if cube.HasField("velocity"):
-                v = (cube.velocity.x, cube.velocity.y, cube.velocity.z)
-                if self._enu:
-                    v = frames.rdf_to_enu_vector(v)
+                v, _ = self._to_output(label, (cube.velocity.x, cube.velocity.y, cube.velocity.z))
                 twist = TwistStamped()
                 twist.header.stamp = stamp
                 twist.header.frame_id = self._world
@@ -178,10 +238,10 @@ def run(device, node_id, enu, endpoints):
     bridge = Bridge(enu)
     zin = ZenohInput(key_expr, endpoints)
     rospy.loginfo(
-        "listening on Zenoh %s (%s); world frame %s",
+        "listening on Zenoh %s (%s); derived cube outputs in %s",
         key_expr,
         "connect " + ",".join(endpoints) if endpoints else "multicast scouting",
-        ENU_FRAME if enu else WORLD_FRAME,
+        bridge.world_description(),
     )
     next_summary = time.monotonic() + SUMMARY_PERIOD_S
     try:

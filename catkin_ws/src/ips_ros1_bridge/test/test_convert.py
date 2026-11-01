@@ -18,7 +18,9 @@ from ips_ros1_bridge.convert import pb_to_ros, protobuf_class
 
 
 def test_cube_poses_keeps_alive_values_and_defaults_stale_pose():
-    frame = CubePoses_pb2.CubePoses(stamp_sec=1780951787, stamp_nanosec=15739653, frame_seq=954296)
+    frame = CubePoses_pb2.CubePoses(
+        stamp_sec=1780951787, stamp_nanosec=15739653, frame_seq=954296, frame="FRU"
+    )
     alive = frame.cubes.add(cube_id=0, alive=True, marker_ids=[0, 1, 4], num_cameras=2, residual_rms=0.002)
     alive.position.x, alive.position.y, alive.position.z = -0.009, 0.418, -0.096
     alive.rotation.m.extend([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
@@ -29,6 +31,7 @@ def test_cube_poses_keeps_alive_values_and_defaults_stale_pose():
     ros = pb_to_ros(frame, CubePoses)
 
     assert (ros.stamp_sec, ros.stamp_nanosec, ros.frame_seq) == (1780951787, 15739653, 954296)
+    assert ros.frame == "FRU"  # the label is copied as sent
     assert len(ros.cubes) == 2
     a, s = ros.cubes
     assert (a.cube_id, a.alive, a.marker_ids, a.num_cameras) == (0, True, [0, 1, 4], 2)
@@ -68,3 +71,11 @@ def test_std_header_stamp_maps_to_ros_time_despite_ros_package_name_clash():
         0,
         "ips_world",
     )
+
+
+def test_frame_label_defaults_to_rdf_when_absent():
+    from ips_ros1_bridge.frames import normalize_label
+
+    assert pb_to_ros(CubePoses_pb2.CubePoses(), CubePoses).frame == ""  # copied as sent
+    assert normalize_label(CubePoses_pb2.CubePoses().frame) == "RDF"  # a publisher that predates the field
+    assert normalize_label(CubePoses_pb2.CubePoses(frame="fru").frame) == "FRU"

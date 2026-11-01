@@ -7,6 +7,7 @@ package otherwise) and republishes it, plus per-cube PoseStamped, TwistStamped
 and tf for ``custom/CubePoses``. Run with ``rosrun ips_ros1_bridge bridge --help``
 (or ``python3 -m ips_ros1_bridge --help``, the same entry point).
 
-Modules: ``convert`` (protobuf -> ROS, no master needed), ``frames`` (RDF ->
-ENU), ``zenoh_io`` (key, encoding, session), ``node`` (the rospy node).
+Modules: ``convert`` (protobuf -> ROS, no master needed), ``frames``
+(``CubePoses.frame`` label -> FRD, and FRD -> ENU / base_link for MAVROS),
+``zenoh_io`` (key, encoding, session), ``node`` (the rospy node).
 """

@@ -5,6 +5,9 @@ Environment: ``IPS_DEVICE`` (publisher device when ``--device`` is not given;
 default ``*``, any device), ``ZENOH_CONNECT`` (comma-separated Zenoh endpoints,
 e.g. ``tcp/192.168.1.10:7447``; unset means multicast scouting), and
 ``ROS_MASTER_URI`` (read by rospy).
+
+Derived cube outputs are FRD (frame ``ips_frd``) by default and ENU with a
+``base_link`` body (frame ``ips_enu``) with ``--enu``; see ``frames``.
 """
 
 import argparse
@@ -35,8 +38,11 @@ def main(argv=None):
     parser.add_argument(
         "--enu",
         action="store_true",
-        help="publish cube poses, velocities and tf in ENU (frame ips_enu) instead of "
-        "the IPS RDF world (frame ips_world); raw mirrors are unchanged",
+        help="publish cube poses, velocities and tf in ENU world with a base_link body "
+        "(x forward, y left, z up; frame ips_enu), the convention of MAVROS's "
+        "/mavros/vision_pose/pose, instead of FRD world and body (frame ips_frd). "
+        "Either way each CubePoses message is relabelled from its `frame` field "
+        "(RDF, FRU, FRD; empty = RDF) first; raw mirrors are unchanged",
     )
     args = parser.parse_args(args_in)
     device = args.device or os.environ.get("IPS_DEVICE") or "*"
