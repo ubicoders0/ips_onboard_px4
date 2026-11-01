@@ -16,7 +16,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.utilities import remove_ros_args
 
 from . import zenoh_io
-from .node import FRAME_ENU, FRAME_WORLD, BridgeNode, ros_token
+from .node import FRAME_FRD, BridgeNode, ros_token
 
 EPILOG = """\
 environment:
@@ -38,12 +38,6 @@ def parse_args(argv):
     )
     ap.add_argument("--device", help="publisher device segment (default: IPS_DEVICE or '*')")
     ap.add_argument("--id", help="optional instance id; the node becomes ips_bridge_<id>")
-    ap.add_argument(
-        "--enu",
-        action="store_true",
-        help=f"rotate the derived pose/velocity/tf outputs from the IPS world frame (RDF) to ENU "
-        f"and name the frame {FRAME_ENU} instead of {FRAME_WORLD}",
-    )
     return ap.parse_args(argv)
 
 
@@ -56,7 +50,7 @@ def main(argv=None):
     node_name = ros_token(f"ips_bridge_{args.id}") if args.id else "ips_bridge"
 
     rclpy.init(args=argv)
-    node = BridgeNode(node_name, expr, enu=args.enu)
+    node = BridgeNode(node_name, expr)
     log = node.get_logger()
     session = subscriber = None
     status = 0
@@ -66,7 +60,7 @@ def main(argv=None):
         via = f"client of {', '.join(endpoints)}" if endpoints else "peer, multicast scouting"
         log.info(
             f"bridging {expr} (zenoh {via}) -> /ips/<topic>[/<instance>]; "
-            f"cube frames in {FRAME_ENU if args.enu else FRAME_WORLD}"
+            f"derived cube pose/velocity/tf in {FRAME_FRD} (FRD, relabelled from CubePoses.frame)"
         )
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):

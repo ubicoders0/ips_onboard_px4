@@ -6,3 +6,7 @@ int32 stamp_sec
 uint32 stamp_nanosec
 uint64 frame_seq
 CubePose[] cubes
+# Axis convention of every pose in cubes, as named in ips_track's
+# output_frame.yaml: "RDF" (the board frame, the default), "FRD" or "FRU".
+# Empty from a publisher that predates the field: read it as "RDF".
+string frame

@@ -1,48 +1,61 @@
-"""Fixed rotation from the IPS world frame (RDF) to ENU, for ``--enu``.
+"""Relabel an IPS cube pose from the convention ips_track used into FRD.
 
-The IPS world frame is RDF: +x right, +y down, +z forward (metres), the frame
-of the sbNN_full.yaml camera extrinsics. The ENU frame used here takes the IPS
-forward axis as east: +x east/forward, +y north/left, +z up. So
+ips_track names the axis convention of every CubePoses message in its ``frame``
+field (``output_frame.yaml``): ``RDF``, ``FRD`` or ``FRU``. All three are
+relabellings of the same board frame, so converting between them is an exact
+axis permutation with signs, no calibration involved. ips_track applies the
+same relabelling to the world and to the cube body, so the stored rotation is
+``R' = C R C^T`` and ``world = R' * body + t'`` holds in the named frame.
 
-    p_enu = (z, -x, -y)    for p_rdf = (x, y, z)
+Target: FRD, PX4's convention. World: x forward (board -y), y right (board +x),
+z down (board +z). Body: x out the front face, y out the right face, z out the
+bottom face.
 
-which is the proper rotation (det +1)
+    RDF  board frame, x right, y down, z forward (the proto's default)
+         p_frd = (-y, x, z)           C = [[0, -1, 0], [1, 0, 0], [0, 0, 1]]
+    FRU  x forward, y right, z up: FRD with the vertical axis flipped
+         p_frd = (x, y, -z)           C = diag(1, 1, -1)
+    FRD  no change
 
-    R_enu_rdf = [[ 0,  0,  1],
-                 [-1,  0,  0],
-                 [ 0, -1,  0]]
-
-with quaternion Q_ENU_FROM_RDF = (x, y, z, w) = (-0.5, 0.5, -0.5, 0.5).
-
-Orientations rotate the same way: a cube orientation q (body -> RDF world)
-becomes q_enu = Q_ENU_FROM_RDF * q (body -> ENU world). The body frame is left
-as defined in CubePoses.proto (+X right face, +Y back face, +Z bottom face);
-only the world frame changes. Velocities are vectors and use rdf_to_enu_vec.
+A quaternion changes under ``C R C^T`` by mapping its vector part through C,
+and negating it when C is a reflection (FRU, det -1), which reverses the sense
+of rotation. An empty label means RDF (a publisher that predates the field).
 
 Quaternions are (x, y, z, w) tuples, vectors (x, y, z) tuples.
 """
 
-Q_ENU_FROM_RDF = (-0.5, 0.5, -0.5, 0.5)
+FRD = "FRD"
+FRU = "FRU"
+RDF = "RDF"
+LABELS = (FRD, FRU, RDF)
+DEFAULT_LABEL = RDF  # CubePoses.frame of a publisher that predates the field
 
 
-def rdf_to_enu_vec(v):
-    """RDF world vector (x, y, z) -> ENU (z, -x, -y)."""
+def normalize_label(label):
+    """``" frd "`` -> ``"FRD"``; empty or None -> ``"RDF"``. Raises ValueError otherwise."""
+    name = (label or DEFAULT_LABEL).strip().upper()
+    if name not in LABELS:
+        raise ValueError(f"unknown CubePoses.frame {label!r}; expected one of {', '.join(LABELS)}")
+    return name
+
+
+def to_frd_vec(label, v):
+    """Position or velocity (x, y, z) in the ``label`` convention -> FRD."""
     x, y, z = v
-    return (z, -x, -y)
+    name = normalize_label(label)
+    if name == FRD:
+        return (x, y, z)
+    if name == FRU:
+        return (x, y, -z)
+    return (-y, x, z)  # RDF
 
 
-def quat_mul(a, b):
-    """Hamilton product a * b of (x, y, z, w) quaternions (apply b, then a)."""
-    ax, ay, az, aw = a
-    bx, by, bz, bw = b
-    return (
-        aw * bx + ax * bw + ay * bz - az * by,
-        aw * by - ax * bz + ay * bw + az * bx,
-        aw * bz + ax * by - ay * bx + az * bw,
-        aw * bw - ax * bx - ay * by - az * bz,
-    )
-
-
-def rdf_to_enu_quat(q):
-    """Orientation body -> RDF world as (x, y, z, w) -> body -> ENU world."""
-    return quat_mul(Q_ENU_FROM_RDF, q)
+def to_frd_quat(label, q):
+    """Orientation body -> world, (x, y, z, w), in the ``label`` convention -> FRD."""
+    x, y, z, w = q
+    name = normalize_label(label)
+    if name == FRD:
+        return (x, y, z, w)
+    if name == FRU:
+        return (-x, -y, z, w)  # reflection: axis through C, angle negated
+    return (-y, x, z, w)  # RDF: proper rotation, axis through C

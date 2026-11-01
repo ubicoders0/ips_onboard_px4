@@ -9,12 +9,17 @@ Outputs (publishers are created on first sight of a topic or cube):
 - raw mirror of every ws_ips topic: ``/ips/<topic>`` for a singleton module,
   ``/ips/<topic>/<instance>`` for an instanced one (``/ips/cube_poses``,
   ``/ips/markers/sb00``), typed by the sample's wire tag (``ips_msgs`` for the
-  custom messages); values are copied unchanged (IPS world frame, RDF);
+  custom messages); values are copied unchanged, in the axis convention the
+  publisher names in ``CubePoses.frame`` (``RDF``, the board frame, when the
+  field is empty);
 - from CubePoses only, per alive cube ``<id>``: ``/ips/cube_<id>/pose``
   (geometry_msgs/PoseStamped), ``/ips/cube_<id>/velocity``
   (geometry_msgs/TwistStamped, linear only, when the tracker sets a velocity)
-  and the tf ``ips_world`` -> ``cube_<id>``. With ``--enu`` these derived
-  outputs are rotated to ENU (see ``frames``) and use the frame ``ips_enu``.
+  and the tf ``ips_frd`` -> ``cube_<id>``. These are always FRD (PX4's
+  convention, world and body): each message is relabelled from the convention
+  its ``frame`` field names (RDF, FRU or FRD, see ``frames``). The label is
+  logged whenever it changes; a message with an unknown label gets no derived
+  output and a warning.
 
 All bridge topics use the sensor-data QoS (best effort, keep last 5).
 """
@@ -33,8 +38,7 @@ from . import convert, frames
 from .zenoh_io import parse_key
 
 TOPIC_PREFIX = "/ips"
-FRAME_WORLD = "ips_world"
-FRAME_ENU = "ips_enu"
+FRAME_FRD = "ips_frd"  # frame id of the derived pose, velocity and tf
 DRAIN_HZ = 200.0
 SUMMARY_PERIOD_S = 5.0
 INBOX_LEN = 512  # oldest samples are dropped if the executor falls behind
@@ -73,16 +77,15 @@ class _CubePubs:
 
 
 class BridgeNode(Node):
-    def __init__(self, node_name, key_expr, enu=False):
+    def __init__(self, node_name, key_expr):
         super().__init__(node_name)
         self._key_expr = key_expr
-        self._enu = enu
-        self._frame = FRAME_ENU if enu else FRAME_WORLD
         self._inbox = collections.deque(maxlen=INBOX_LEN)
         self._types = {}  # wire tag -> (pb_cls, ros_cls), or None when unusable
         self._routes = {}  # (zenoh key, wire tag) -> _Route, or None when skipped
         self._pubs = {}  # (ROS topic, ROS class) -> publisher
         self._cubes = {}  # cube id -> _CubePubs
+        self._cube_frame = None  # CubePoses.frame of the last frame seen, as sent
         self._counts = collections.Counter()
         self._tf = TransformBroadcaster(self)
         self.create_timer(1.0 / DRAIN_HZ, self._drain)
@@ -153,11 +156,36 @@ class BridgeNode(Node):
             base = f"{TOPIC_PREFIX}/cube_{cube_id}"
             pubs = _CubePubs(self.create_publisher(PoseStamped, f"{base}/pose", qos_profile_sensor_data))
             self._cubes[cube_id] = pubs
-            self.get_logger().info(f"new cube {cube_id} -> {base}/pose, tf {self._frame} -> cube_{cube_id}")
+            self.get_logger().info(f"new cube {cube_id} -> {base}/pose, tf {FRAME_FRD} -> cube_{cube_id}")
         return pubs
+
+    def _cube_label(self, frame):
+        """Validated ``CubePoses.frame`` of one message, or None (logged) if unknown.
+
+        Logs the label when it is first seen or changes.
+        """
+        if frame.frame != self._cube_frame:
+            self._cube_frame = frame.frame
+            try:
+                label = frames.normalize_label(frame.frame)
+            except ValueError as e:
+                self.get_logger().warning(f"{e}: no derived cube outputs until it is one of them")
+            else:
+                self.get_logger().info(
+                    f"cube poses arrive as {label} (CubePoses.frame {frame.frame!r}); "
+                    f"derived outputs in {FRAME_FRD}"
+                )
+        try:
+            return frames.normalize_label(frame.frame)
+        except ValueError:
+            self._counts["unknown frame"] += 1
+            return None
 
     def _publish_cubes(self, frame):
         """PoseStamped, TwistStamped and tf for each alive cube of one CubePoses frame."""
+        label = self._cube_label(frame)
+        if label is None:
+            return
         stamp = Time(sec=frame.stamp_sec, nanosec=frame.stamp_nanosec)
         transforms = []
         for c in frame.cubes:
@@ -165,13 +193,12 @@ class BridgeNode(Node):
                 continue  # stale cubes carry no pose
             p = (c.position.x, c.position.y, c.position.z)
             q = (c.orientation.x, c.orientation.y, c.orientation.z, c.orientation.w)
-            if self._enu:
-                p, q = frames.rdf_to_enu_vec(p), frames.rdf_to_enu_quat(q)
+            p, q = frames.to_frd_vec(label, p), frames.to_frd_quat(label, q)
             pubs = self._cube_pubs(c.cube_id)
 
             pose = PoseStamped()
             pose.header.stamp = stamp
-            pose.header.frame_id = self._frame
+            pose.header.frame_id = FRAME_FRD
             pose.pose.position.x, pose.pose.position.y, pose.pose.position.z = p
             o = pose.pose.orientation
             o.x, o.y, o.z, o.w = q
@@ -188,9 +215,7 @@ class BridgeNode(Node):
             transforms.append(tf)
 
             if c.HasField("velocity"):  # only the tracker's kf filter sets it
-                v = (c.velocity.x, c.velocity.y, c.velocity.z)
-                if self._enu:
-                    v = frames.rdf_to_enu_vec(v)
+                v = frames.to_frd_vec(label, (c.velocity.x, c.velocity.y, c.velocity.z))
                 if pubs.velocity is None:
                     topic = f"{TOPIC_PREFIX}/cube_{c.cube_id}/velocity"
                     pubs.velocity = self.create_publisher(TwistStamped, topic, qos_profile_sensor_data)

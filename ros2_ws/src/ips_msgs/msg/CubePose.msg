@@ -1,7 +1,9 @@
 # One fused cube pose in the IPS world frame (mirror of swarmbotix.custom.CubePose).
-# World frame: RDF (+x right, +y down, +z forward), metres. Body frame: origin at
-# the cube centre, +X toward the RIGHT face, +Y toward the BACK face, +Z toward
-# the blank BOTTOM face; world = R * body + t.
+# World frame: the board frame, RDF (+x right, +y down, +z forward), metres,
+# unless the enclosing CubePoses.frame names another convention (FRD, FRU): then
+# ips_track has relabelled the axes of world and body alike. Body frame in RDF:
+# origin at the cube centre, +X toward the RIGHT face, +Y toward the BACK face,
+# +Z toward the blank BOTTOM face; world = R * body + t.
 #
 # alive=true: fused within the tracker's alive window (default 2 s); the pose
 # fields are usable. alive=false: stale, do NOT use the pose; only cube_id,

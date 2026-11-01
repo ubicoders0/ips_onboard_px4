@@ -15,7 +15,7 @@ from ips_ros2_bridge.convert import proto_to_ros
 
 
 def test_alive_and_stale_cubes_convert_to_ips_msgs():
-    pb = CubePoses(stamp_sec=1780951787, stamp_nanosec=15739653, frame_seq=954296)
+    pb = CubePoses(stamp_sec=1780951787, stamp_nanosec=15739653, frame_seq=954296, frame="FRD")
     alive = pb.cubes.add(
         cube_id=0, alive=True, marker_ids=[0, 3], num_cameras=2, residual_rms=0.001,
         last_seen_sec=1780951787, last_seen_nanosec=15739653,
@@ -29,6 +29,7 @@ def test_alive_and_stale_cubes_convert_to_ips_msgs():
     ros = proto_to_ros(pb, RosCubePoses)
 
     assert (ros.stamp_sec, ros.stamp_nanosec, ros.frame_seq) == (1780951787, 15739653, 954296)
+    assert ros.frame == "FRD"
     assert len(ros.cubes) == 2
     a, s = ros.cubes
     assert (a.cube_id, a.alive, a.num_cameras, a.residual_rms) == (0, True, 2, 0.001)
@@ -50,3 +51,11 @@ def test_mat3_float64_array_survives_ros_serialization():
 
     assert isinstance(ros.m, array.array) and ros.m.typecode == "d"
     assert list(back.m) == m
+
+
+def test_frame_label_defaults_to_rdf_when_absent():
+    from ips_ros2_bridge.frames import normalize_label
+
+    assert proto_to_ros(CubePoses(), RosCubePoses).frame == ""  # copied as sent
+    assert normalize_label(CubePoses().frame) == "RDF"  # a publisher that predates the field
+    assert normalize_label(CubePoses(frame="fru").frame) == "FRU"
