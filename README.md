@@ -21,8 +21,8 @@ draw PX4's estimate next to the cube the cameras track (see
 [PX4's estimate back to the IPS server](#px4s-estimate-back-to-the-ips-server);
 the server needs a small addition to show it).
 
-This branch (`ros2`) is a plain ROS 2 project. The swarmbotix (`sb`) workspace and
-the Rust `cube_poses_printer` live on `main`.
+This branch (`ros2`) is a plain ROS 2 project; see [Branches](#branches) for
+the other two.
 
 > **Status.** The FMU on the drone runs the PX4 fork's firmware (flashed with
 > `./flash.sh`, see [Flash the FMU](#flash-the-fmu)). H-Flow-only Position
@@ -42,6 +42,21 @@ Related documents:
 
 The `../PX4-Autopilot` links assume the two repos sit side by side, as in
 `/home/el/Github`.
+
+## Branches
+
+This repository holds three independent trees, one per branch. They share the
+`messages/` protobuf definitions and nothing else, and are never merged into
+one another.
+
+| Branch | What it is | Link to PX4 |
+|---|---|---|
+| `main` | The swarmbotix (`sb`) workspace with the Rust `cube_poses_printer`: verify the IPS Zenoh stream with the sb CLI (`sb up`, `sb topic list`). No ROS. | none |
+| `ros1` | `ips_ros1_bridge`, ROS 1 Noetic: Zenoh to `/ips/*`, plus `ips_to_mavros`, which feeds one cube's pose to MAVROS on `/mavros/vision_pose/pose`. | MAVLink through MAVROS |
+| `ros2` | `ips_ros2_bridge`, ROS 2 Jazzy: Zenoh to `/ips/*`, `ips_to_px4` into PX4 and `px4_to_ips` back to the IPS server. The complete pipeline, flown. | uXRCE-DDS over USB |
+
+`ros2` is the reference. When `messages/` changes, change it there first and
+copy it to the other two branches.
 
 ## Quick start
 
