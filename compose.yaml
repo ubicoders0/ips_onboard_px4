@@ -1,23 +1,30 @@
-# ips_ros2_bridge container. From the repository root:
+# ips_ros2_bridge image, one service running everything the onboard computer
+# needs. From the repository root:
 #   docker compose build
-#   docker compose run --rm bridge [--device elcom] [--enu]   (Ctrl+C stops it)
-#   docker compose up                                          (no flags; use env vars)
+#   docker compose up [-d]              (bridge + ips_to_px4 + MicroXRCEAgent, one container)
+#   docker compose logs -f              (all three, prefixed by process name)
+#   docker compose run --rm onboard [--device elcom]           (bridge only, Ctrl+C stops it)
 #   docker compose down --remove-orphans
-# Arguments after the service name replace `command:`, so they reach the
-# entrypoint, which hands them to the bridge (the `bridge` executable of
-# ips_ros2_bridge, i.e. what `ros2 run ips_ros2_bridge bridge` starts).
+# The three programs are started by the launch file
+# ros2_ws/src/ips_px4_link/launch/onboard.launch.py. Arguments after the
+# service name replace `command:`, so they reach the entrypoint: arguments that
+# start with `-` (or none) go to the bridge alone; anything else is run as a
+# command (see entrypoint.sh).
 services:
-  bridge:
+  onboard:
+    image: ips_ros2_bridge:latest
     build:
       context: .
       dockerfile: Dockerfile
-    image: ips_ros2_bridge:latest
     entrypoint: [/app/entrypoint.sh]
-    init: true             # init process forwards signals to the bridge
+    command: ["ros2", "launch", "ips_px4_link", "onboard.launch.py"]
+    init: true             # init process forwards signals to ros2 launch
+    stop_signal: SIGINT    # ros2 launch stops its children on SIGINT
+    restart: unless-stopped
     network_mode: host     # zenoh scouting and DDS discovery on the host's interfaces
-    # Host device nodes (serial links to the flight controller, USB) are
-    # visible in the container; privileged plus the dialout group give the
-    # non-root container user access to them.
+    # Host device nodes (the FMU's USB serial port) are visible in the
+    # container; privileged plus the dialout group give the non-root container
+    # user access to them.
     volumes:
       - /dev:/dev
     privileged: true
@@ -25,9 +32,13 @@ services:
       - dialout
     ipc: host              # DDS shared memory with ROS 2 processes on the host
     # Passed through by name: a variable unset on the host stays unset in the
-    # container (no empty string, no compose warning), so the bridge's own
-    # defaults apply (IPS_DEVICE `*`, multicast scouting, ROS domain 0).
+    # container (no empty string, no compose warning), so the defaults apply
+    # (IPS_DEVICE `*`, multicast scouting, ROS domain 0, cube 0, orientation
+    # sent, velocity not sent). IPS_CUBE_ID is set in .env for this drone.
     environment:
       IPS_DEVICE:
       ZENOH_CONNECT:
       ROS_DOMAIN_ID:
+      IPS_CUBE_ID:
+      IPS_SEND_ORIENTATION:  # ips_to_px4: 0 = q[0] NaN (default 1)
+      IPS_SEND_VELOCITY:     # ips_to_px4: 1 = forward /ips/cube_<id>/velocity (default 0)

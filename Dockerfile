@@ -1,12 +1,15 @@
-# ips_ros2_bridge image: ROS 2 Jazzy + zenoh + protobuf, running the `bridge`
-# executable of ips_ros2_bridge. The build context is the repository root
-# (compose.yaml: context .), so every COPY path below is repo-relative:
+# ips_ros2_bridge image: ROS 2 Jazzy + zenoh + protobuf + px4_msgs. One image
+# for every compose service: the bridge (ips_ros2_bridge), the PX4 link node
+# (ips_px4_link) and the uXRCE-DDS agent (the base image's MicroXRCEAgent).
+# The build context is the repository root (compose.yaml: context .), so every
+# COPY path below is repo-relative:
 #
 #   docker compose build    # or: docker build -t ips_ros2_bridge:latest .
 #
 # Layout: /app/gen (protobuf Python modules from messages/), /app/ros2_ws
-# (colcon workspace: ips_msgs, ips_ros2_bridge). PYTHONPATH holds /app/gen;
-# entrypoint.sh sources ROS and /app/ros2_ws/install.
+# (colcon workspace: px4_msgs, ips_msgs, ips_ros2_bridge, ips_px4_link).
+# PYTHONPATH holds /app/gen; entrypoint.sh sources ROS and
+# /app/ros2_ws/install, then runs the bridge or the given command.
 
 # ---------------------------------------------------------------------------
 # deps: Python packages and the protobuf modules. Changes only when messages/
@@ -49,14 +52,41 @@ RUN mkdir -p /app/gen \
  && find /app/gen -name '*_pb2.py' | sort
 
 # ---------------------------------------------------------------------------
-# final: the colcon workspace (ips_msgs, ips_ros2_bridge) and the entrypoint.
+# px4msgs: px4_msgs, generated from the PX4 fork's msg/ definitions (about 240
+# messages, 10 to 30 minutes on the Jetson). A stage of its own on the base
+# image, so it is rebuilt only when ros2_ws/src/px4_msgs changes (new .msg
+# files from the fork), not when messages/, the pip pins or the other packages
+# change; BuildKit also runs it in parallel with deps. MAKEFLAGS caps the
+# parallel compile jobs: the typesupport sources are large, and the Jetson's
+# 8 GB run out with one job per core.
+# ---------------------------------------------------------------------------
+FROM ubicoders/ros2:jazzy_uxrcedds_aarch64 AS px4msgs
+
+USER root
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+COPY ros2_ws/src/px4_msgs/ /app/ros2_ws/src/px4_msgs/
+RUN cd /app/ros2_ws \
+ && source /opt/ros/jazzy/setup.bash \
+ && MAKEFLAGS=-j3 colcon build --packages-select px4_msgs \
+        --event-handlers console_cohesion+ \
+        --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+ && rm -rf build log
+
+# ---------------------------------------------------------------------------
+# final: the px4_msgs install from px4msgs, then the rest of the colcon
+# workspace (ips_msgs, ips_ros2_bridge, ips_px4_link) and the entrypoint.
 # ---------------------------------------------------------------------------
 FROM deps
 
+COPY --from=px4msgs /app/ros2_ws/install/ /app/ros2_ws/install/
+
+# The whole src/ (px4_msgs included, so the image keeps the sources it was
+# built from); px4_msgs is skipped here and found in install/ from px4msgs.
 COPY ros2_ws/src/ /app/ros2_ws/src/
 RUN cd /app/ros2_ws \
  && source /opt/ros/jazzy/setup.bash \
- && colcon build --event-handlers console_cohesion+ \
+ && colcon build --packages-skip px4_msgs --event-handlers console_cohesion+ \
  && rm -rf build log
 
 COPY --chmod=0755 entrypoint.sh /app/entrypoint.sh
