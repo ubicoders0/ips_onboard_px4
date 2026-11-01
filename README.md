@@ -25,14 +25,16 @@ This branch (`ros2`) is a plain ROS 2 project. The swarmbotix (`sb`) workspace a
 the Rust `cube_poses_printer` live on `main`.
 
 > **Status.** The FMU on the drone runs the PX4 fork's firmware (flashed with
-> `./flash.sh`, see [Flash the FMU](#flash-the-fmu)) and H-Flow-only Position
-> mode has been flown on it. Re-run `./flash.sh` after any change to the boot
+> `./flash.sh`, see [Flash the FMU](#flash-the-fmu)). H-Flow-only Position
+> mode and, on 2026-11-01, Position mode with the IPS fused (case 3, cube 0)
+> have been flown on it. Re-run `./flash.sh` after any change to the boot
 > profile, the module or the message.
 
 Related documents:
 
 | Document | What it covers |
 |---|---|
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Start here: what runs where, every Zenoh key and ROS 2 topic with type and rate, what each `.env` variable changes, the PX4 side in brief, how to look at it and record a bag. |
 | [`diagram.md`](diagram.md) | The whole design for a first-time reader: hardware, data path hop by hop, frames, the boot switches, the four fusion cases, `ubicoders_ips_debug`, start-up order, troubleshooting, what is open. |
 | [`ros2_ws/src/ips_ros2_bridge/PX4_FRAMES.md`](ros2_ws/src/ips_ros2_bridge/PX4_FRAMES.md) | The frame conversion step by step, and the PX4 side of it. |
 | [`../PX4-Autopilot/notes/ubicoders_ips/README.md`](../PX4-Autopilot/notes/ubicoders_ips/README.md) | The PX4 boot profile `rc.ubicoders_ips`: switches, truth table, parameters per case, reading `ubicoders_ips_debug`. |
@@ -621,6 +623,20 @@ Naming the type avoids `Could not determine the type for the passed topic`
 when `ros2 topic echo` starts before discovery has seen the publisher. The
 per-case checks with expected numbers are in
 [`../PX4-Autopilot/notes/ubicoders_ips/BENCH.md`](../PX4-Autopilot/notes/ubicoders_ips/BENCH.md).
+
+### Record a bag
+
+[`ros2_ws/bags/`](ros2_ws/bags/) on the host is bind-mounted into the
+container ([`compose.yaml`](compose.yaml)), so a bag written there survives
+the container and is owned by the host user. Its `.gitignore` keeps bags out
+of git. One line, Ctrl+C stops it:
+
+```bash
+docker exec -it ips_onboard_px4-onboard-1 /app/entrypoint.sh ros2 bag record -o /app/ros2_ws/bags/flight_$(date +%Y%m%d_%H%M%S) /ips/cube_poses /ips/cube_0/pose /fmu/in/vehicle_visual_odometry /fmu/out/ubicoders_ips_debug /fmu/out/vehicle_local_position_v1 /fmu/out/vehicle_attitude /fmu/out/vehicle_status_v1 /fmu/out/estimator_status_flags /fmu/out/vehicle_control_mode /fmu/out/manual_control_setpoint
+```
+
+EKF2's innovations and test ratios are not in `dds_topics.yaml`; use the SD
+card ulog for them.
 
 ### Flash the FMU
 

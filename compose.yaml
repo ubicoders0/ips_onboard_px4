@@ -27,6 +27,7 @@ services:
     # user access to them.
     volumes:
       - /dev:/dev
+      - ./ros2_ws/bags:/app/ros2_ws/bags   # ros2 bag record output, see README
     privileged: true
     group_add:
       - dialout

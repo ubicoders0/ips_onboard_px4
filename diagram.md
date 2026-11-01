@@ -36,8 +36,8 @@ ceiling plus a PC, the **IPS server**, running the `ws-ips` software. It looks
 for **markers**, printed black-and-white squares like QR codes, and computes
 where they are. The drone carries a **cube** with a marker on each face, so the
 IPS can compute the **pose** of the cube centre, meaning its position and
-orientation. Every cube has a numeric **cube id**; this drone's cube is id 1
-(`IPS_CUBE_ID=1` in [`.env`](.env)), and this document always talks about that
+orientation. Every cube has a numeric **cube id**; this drone's cube is id 0
+(`IPS_CUBE_ID=0` in [`.env`](.env)), and this document always talks about that
 one cube.
 
 The IPS server publishes each cube pose over the room's network using
@@ -50,7 +50,7 @@ On the drone there are two computers:
   runs **Docker** containers (isolated, pre-built software environments) and
   **ROS 2**, the robotics middleware used in this repo (version **Jazzy**). In
   ROS 2, programs are called **nodes**, and nodes exchange **messages** on
-  named **topics**, for example a topic called `/ips/cube_1/pose`.
+  named **topics**, for example a topic called `/ips/cube_0/pose`.
 - The **FMU** (Flight Management Unit) is the flight controller board, a
   Pixhawk-class board of the **v5** generation. It runs **PX4**, the
   open-source autopilot firmware. This project uses the `ubicoders_v1.17.0`
@@ -160,7 +160,7 @@ summary message, `ubicoders_ips_debug` (section 6), which the client streams bac
 ```mermaid
 flowchart TB
     A["IPS server<br/>Zenoh topic .../ips_track/zenoh/cube_poses<br/>protobuf CubePoses"]
-    A --> B["bridge (ROS 2 node)<br/>relabels to FRD, frame ips_frd<br/>/ips/cube_1/pose, /ips/cube_1/velocity"]
+    A --> B["bridge (ROS 2 node)<br/>relabels to FRD, frame ips_frd<br/>/ips/cube_0/pose, /ips/cube_0/velocity"]
     B --> C["ips_to_px4 (ROS 2 node)<br/>VehicleOdometry: position, q (w,x,y,z),<br/>velocity only if send_velocity<br/>/fmu/in/vehicle_visual_odometry"]
     C --> D["MicroXRCEAgent (agent)<br/>serial --dev /dev/ttyACM0"]
     D == "USB" ==> E["uxrce_dds_client (PX4 module, stock)<br/>uORB vehicle_visual_odometry"]
@@ -185,8 +185,8 @@ The same path as a table:
 | # | Where | Piece | Input | Output |
 |---|---|---|---|---|
 | 1 | IPS server | `ws-ips` tracker | camera images | Zenoh `CubePoses` |
-| 2 | Jetson | bridge (`ips_ros2_bridge`) | Zenoh | `/ips/cube_1/pose` (`PoseStamped`, frame `ips_frd`), `/ips/cube_1/velocity` (`TwistStamped`, only with the tracker's `kf` filter) |
-| 3 | Jetson | `ips_to_px4` (`ips_px4_link`) | `/ips/cube_1/pose`, `/ips/cube_1/velocity` | `/fmu/in/vehicle_visual_odometry` (`px4_msgs/VehicleOdometry`) |
+| 2 | Jetson | bridge (`ips_ros2_bridge`) | Zenoh | `/ips/cube_0/pose` (`PoseStamped`, frame `ips_frd`), `/ips/cube_0/velocity` (`TwistStamped`, only with the tracker's `kf` filter) |
+| 3 | Jetson | `ips_to_px4` (`ips_px4_link`) | `/ips/cube_0/pose`, `/ips/cube_0/velocity` | `/fmu/in/vehicle_visual_odometry` (`px4_msgs/VehicleOdometry`) |
 | 4 | Jetson | `MicroXRCEAgent` | ROS 2 `/fmu/in/*` | bytes on the USB cable |
 | 5 | FMU | `uxrce_dds_client` (stock, started on USB by the boot profile) | bytes on the USB cable | uORB `vehicle_visual_odometry` |
 | 6 | FMU | `ekf2` (stock, no source change) | `vehicle_visual_odometry`, `vehicle_optical_flow`, `distance_sensor`, IMU | uORB `vehicle_local_position`, `estimator_status_flags` |
@@ -602,7 +602,7 @@ The checks for cases 1 and 3 (positions in metres):
 | `/fmu/out/*` topics exist but `ros2 topic echo` prints nothing | Reader asked for reliable delivery | Add `--qos-reliability best_effort`. |
 | `ros2 topic echo` says unknown type `px4_msgs/msg/UbicodersIpsDebug`, or the topic does not deserialize | `px4_msgs` not rebuilt from the fork, the workspace not sourced, or the FMU runs a firmware with a different `UbicodersIpsDebug.msg` | Copy the fork's `msg/` into `ros2_ws/src/px4_msgs/msg/`, `docker compose build`; flash the matching firmware. |
 | QGC still connects over USB and the agent gets no session | The board boots with `IPS 0` (`SYS_USB_AUTO` 2), or runs an older firmware | Set `IPS 1` in the profile and run `./flash.sh --no-reboot`. |
-| `ips_seq` stays 0 | `ips_to_px4` not publishing, wrong `IPS_CUBE_ID`, or the IPS marks the cube not alive | `ros2 topic echo --qos-reliability best_effort /ips/cube_1/pose`, and the `ips_to_px4` log (`no pose`). |
+| `ips_seq` stays 0 | `ips_to_px4` not publishing, wrong `IPS_CUBE_ID`, or the IPS marks the cube not alive | `ros2 topic echo --qos-reliability best_effort /ips/cube_0/pose`, and the `ips_to_px4` log (`no pose`). |
 | `ips_age_us` large or growing | The IPS stopped (the cube is hidden), or the link is too slow | Block 1 keeps the last sample while its age grows; check `ips_seq` still rises. Time sync is handled by the client and agent. |
 | `ekf2_case` 0 although the boot echo says `fuse ips=1` | EKF2 has no yaw: `ips_q` is NaN (`IPS_SEND_ORIENTATION=0`), and with the magnetometer off nothing else gives a heading, so EV position cannot start | Leave `send_orientation` on; check `ips_q` is not NaN. Also check `ips_seq` rises. |
 | `ekf2_case` is 1 although the echo says `hflow=1` | Flow not fused yet: the drone is lower than 8 cm over the floor, the floor has no texture, or `flow_quality` is low | Hold it higher over a textured floor; watch `flow_quality` and `range_m`. |
