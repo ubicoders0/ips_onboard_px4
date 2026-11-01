@@ -1,0 +1,34 @@
+<!--
+  MAVROS for PX4, set up to take the IPS vision input from ips_to_mavros.
+
+    roslaunch ips_mavros_link mavros.launch [fcu_url:=/dev/ttyACM0:57600]
+    docker compose up -d mavros             # the same, in the container
+
+  UNTESTED on this drone. Today the FMU's USB port (/dev/ttyACM0) carries the
+  uXRCE-DDS link of the ros2 branch (MicroXRCEAgent), not MAVLink. For MAVROS
+  PX4 has to speak MAVLink on the port fcu_url names: SYS_USB_AUTO 2 for
+  MAVLink on USB, or a serial link to TELEM2 (MAV_1_CONFIG = TELEM 2, and an
+  fcu_url such as /dev/ttyTHS1:921600, the Jetson UART wired to it). Never
+  run this against a port that MicroXRCEAgent holds.
+
+  It is mavros's own px4.launch with one change: vision_speed/twist_cov false.
+  Stock px4_config.yaml sets it true, and then MAVROS listens for velocity on
+  /mavros/vision_speed/speed_twist_cov (TwistWithCovarianceStamped) and
+  ignores /mavros/vision_speed/speed_twist, where ips_to_mavros publishes.
+  /mavros/vision_pose/pose is subscribed with the stock config. PX4 still has
+  to be told to fuse vision (EKF2_EV_CTRL, EKF2_HGT_REF, ...; see the ros2
+  branch's ros2_ws/src/ips_ros2_bridge/PX4_FRAMES.md, section 8).
+
+  Params set after the include override the ones px4.launch loads.
+-->
+<launch>
+  <arg name="fcu_url" default="/dev/ttyACM0:57600"/>
+  <arg name="gcs_url" default=""/>
+
+  <include file="$(find mavros)/launch/px4.launch">
+    <arg name="fcu_url" value="$(arg fcu_url)"/>
+    <arg name="gcs_url" value="$(arg gcs_url)"/>
+  </include>
+
+  <param name="/mavros/vision_speed/twist_cov" type="bool" value="false"/>
+</launch>

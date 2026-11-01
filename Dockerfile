@@ -1,12 +1,14 @@
-# ips_ros1_bridge image: ROS 1 Noetic + zenoh + protobuf, running the `bridge`
-# script of the catkin package ips_ros1_bridge. The build context is the
+# ips_ros1_bridge image: ROS 1 Noetic + mavros + zenoh + protobuf, running the
+# `bridge` script of the catkin package ips_ros1_bridge, or (compose services
+# onboard / mavros) a roslaunch file of ips_mavros_link. The build context is the
 # repository root (compose.yaml: context .), so every COPY path below is
 # repo-relative:
 #
 #   docker compose build    # or: docker build -t ips_ros1_bridge:latest .
 #
 # Stage `deps`: Python deps and the protobuf modules generated from messages/.
-# Final stage:  the catkin workspace (ips_msgs, ips_ros1_bridge), the entrypoint.
+# Final stage:  the catkin workspace (ips_msgs, ips_ros1_bridge, ips_mavros_link),
+#               the entrypoint.
 
 FROM ubicoders/ros1:noetic_mavros_aarch64 AS deps
 
@@ -48,10 +50,13 @@ FROM deps
 USER ubuntu
 WORKDIR /app
 
-# catkin_make builds both packages into the devel space: the ips_msgs Python
-# classes, the ips_ros1_bridge package (catkin_python_setup) and its `bridge`
-# script under devel/lib/ips_ros1_bridge (catkin_install_python), which is what
-# `rosrun ips_ros1_bridge bridge` finds.
+# catkin_make builds every package under catkin_ws/src into the devel space:
+# the ips_msgs Python classes; the ips_ros1_bridge package (catkin_python_setup)
+# and its `bridge` script under devel/lib/ips_ros1_bridge (catkin_install_python),
+# which is what `rosrun ips_ros1_bridge bridge` finds; likewise ips_mavros_link
+# and its `ips_to_mavros` script. roslaunch finds ips_mavros_link/launch/*.launch
+# in the source tree (ROS_PACKAGE_PATH from devel/setup.bash). mavros itself
+# comes with the base image.
 COPY --chown=ubuntu:ubuntu catkin_ws/src /app/catkin_ws/src
 RUN source /opt/ros/noetic/setup.bash \
  && cd /app/catkin_ws \
@@ -59,7 +64,7 @@ RUN source /opt/ros/noetic/setup.bash \
 
 COPY --chmod=755 entrypoint.sh /app/entrypoint.sh
 
-# The protobuf modules; ips_msgs and ips_ros1_bridge come from the devel space
+# The protobuf modules; ips_msgs and the two Python packages come from the devel space
 # that the entrypoint sources. Unbuffered: rospy writes its log to stdout
 # without flushing, so without a TTY (`run -T`, `up -d`, `docker logs`) the
 # lines would only show up at exit.

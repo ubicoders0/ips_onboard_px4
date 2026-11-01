@@ -1,0 +1,42 @@
+<!--
+  Everything the onboard computer runs for PX4 over MAVLink (ROS 1), except
+  MAVROS itself:
+
+    roslaunch ips_mavros_link onboard.launch [cube_id:=0] [send_velocity:=false]
+    docker compose up -d onboard            # the same, in the container
+
+  Starts, side by side:
+
+  - the bridge (ips_ros1_bridge) in ENU mode (its enu flag, args below): Zenoh (ws-ips) -> /ips/*, and per
+    alive cube /ips/cube_<id>/pose, /ips/cube_<id>/velocity and tf, relabelled
+    from CubePoses.frame (RDF, FRU, FRD) into FRD and then into ENU world /
+    base_link body, frame id ips_enu. Its own settings come from the
+    environment (IPS_DEVICE, ZENOH_CONNECT). required: if it dies, roslaunch
+    stops everything (and the container exits).
+  - ips_to_mavros: /ips/cube_<cube_id>/pose (ENU) -> /mavros/vision_pose/pose
+    (frame map, stamped at reception), and with send_velocity
+    /ips/cube_<cube_id>/velocity -> /mavros/vision_speed/speed_twist.
+
+  cube_id defaults to IPS_CUBE_ID from the environment, else 0; send_velocity
+  to IPS_SEND_VELOCITY (0 / 1), else 0 (off). MAVROS is started separately
+  (launch/mavros.launch, compose service `mavros`), so that it can own the FCU
+  link and outlive a restart of this file. Without MAVROS the topics still
+  flow; ips_to_mavros's summary then shows 0 subscribers.
+
+  roslaunch starts a roscore if none answers at ROS_MASTER_URI (in the
+  container the entrypoint has already made sure one does).
+-->
+<launch>
+  <arg name="cube_id" default="$(optenv IPS_CUBE_ID 0)"
+       doc="cube whose pose goes to MAVROS (IPS_CUBE_ID, else 0)"/>
+  <arg name="send_velocity" default="$(optenv IPS_SEND_VELOCITY 0)"
+       doc="also forward the cube velocity, 0 / 1 (IPS_SEND_VELOCITY, else 0)"/>
+
+  <node pkg="ips_ros1_bridge" type="bridge" name="ips_bridge" args="--enu"
+        output="screen" required="true"/>
+
+  <node pkg="ips_mavros_link" type="ips_to_mavros" name="ips_to_mavros" output="screen">
+    <param name="cube_id" type="int" value="$(arg cube_id)"/>
+    <param name="send_velocity" value="$(arg send_velocity)"/>
+  </node>
+</launch>

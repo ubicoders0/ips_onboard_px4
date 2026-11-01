@@ -1,33 +1,83 @@
-# ips_ros1_bridge container. From the repository root:
+# ips_ros1_bridge containers, one image (ips_ros1_bridge:latest). From the
+# repository root:
 #   docker compose build
 #   docker compose run --rm bridge [--device elcom] [--enu]   (Ctrl+C stops it)
-#   docker compose up -d                                       (no flags; use env vars)
+#   docker compose up -d                                       (bridge only; no flags, use env vars)
+#   docker compose up -d onboard                               (bridge --enu + ips_to_mavros)
+#   docker compose up -d mavros                                (MAVROS; UNTESTED, see below)
 #   docker compose down --remove-orphans
 # Arguments after the service name replace `command:`, so they reach the
-# entrypoint, which hands them to `rosrun ips_ros1_bridge bridge`.
+# entrypoint: options (`--device ...`) go to `rosrun ips_ros1_bridge bridge`,
+# anything else is run as the command (`docker compose run --rm bridge bash`).
+#
+# `onboard` and `mavros` sit in profiles of the same name, so a plain
+# `docker compose up -d` still starts only `bridge` (two bridges at once would
+# publish every topic twice). Naming a service on the command line enables
+# its profile; `docker compose --profile onboard --profile mavros down` stops
+# those too where `down` alone does not.
+
+x-ips-common: &ips-common
+  image: ips_ros1_bridge:latest
+  entrypoint: [/app/entrypoint.sh]
+  init: true             # forwards SIGTERM so the entrypoint can stop its roscore
+  network_mode: host     # Zenoh peers/router and the ROS master on the host LAN
+  # Host device nodes (serial links to the flight controller, USB) are
+  # visible in the container; privileged plus the dialout group give the
+  # non-root container user access to them.
+  volumes:
+    - /dev:/dev
+  privileged: true
+  group_add:
+    - dialout
+  # Passed through by name: a variable unset on the host stays unset in the
+  # container (also in `docker compose exec` shells, which skip the
+  # entrypoint), so the defaults apply. The entrypoint drops empty values.
+  #   IPS_CUBE_ID        cube whose pose ips_to_mavros forwards (default 0)
+  #   IPS_SEND_VELOCITY  1: ips_to_mavros also forwards the cube velocity (default 0)
+  environment:
+    IPS_DEVICE:
+    ZENOH_CONNECT:
+    IPS_CUBE_ID:
+    IPS_SEND_VELOCITY:
+    ROS_MASTER_URI:
+    ROS_IP:
+    ROS_HOSTNAME:
+
 services:
+  # The bridge alone: Zenoh (ws-ips) -> /ips/*. Derived cube outputs in FRD
+  # (ips_frd) by default, ENU / base_link (ips_enu) with --enu.
   bridge:
+    <<: *ips-common
     build:
       context: .
       dockerfile: Dockerfile
-    image: ips_ros1_bridge:latest
-    entrypoint: [/app/entrypoint.sh]
-    init: true             # forwards SIGTERM so the entrypoint can stop its roscore
-    network_mode: host     # Zenoh peers/router and the ROS master on the host LAN
-    # Host device nodes (serial links to the flight controller, USB) are
-    # visible in the container; privileged plus the dialout group give the
-    # non-root container user access to them.
-    volumes:
-      - /dev:/dev
-    privileged: true
-    group_add:
-      - dialout
-    # Passed through by name: a variable unset on the host stays unset in the
-    # container (also in `docker compose exec` shells, which skip the
-    # entrypoint), so the defaults apply. The entrypoint drops empty values.
-    environment:
-      IPS_DEVICE:
-      ZENOH_CONNECT:
-      ROS_MASTER_URI:
-      ROS_IP:
-      ROS_HOSTNAME:
+
+  # Bridge in ENU mode plus ips_to_mavros (/ips/cube_<IPS_CUBE_ID>/pose ->
+  # /mavros/vision_pose/pose), one roslaunch: ips_mavros_link/launch/onboard.launch.
+  # It does not open any serial port; MAVROS is the separate `mavros` service.
+  onboard:
+    <<: *ips-common
+    profiles: [onboard]
+    pull_policy: never   # built by `docker compose build` (service bridge)
+    command: [roslaunch, ips_mavros_link, onboard.launch]
+    stop_grace_period: 20s   # roslaunch escalates SIGINT -> SIGTERM per node
+
+  # MAVROS for PX4, via ips_mavros_link/launch/mavros.launch: mavros's
+  # px4.launch plus vision_speed/twist_cov false, so that MAVROS listens on
+  # /mavros/vision_speed/speed_twist where ips_to_mavros publishes.
+  #
+  # UNTESTED. On this drone the FMU's USB port (/dev/ttyACM0) is the
+  # uXRCE-DDS link of the ros2 branch (MicroXRCEAgent holds it); do not start
+  # this service while that runs. For MAVLink, PX4 needs SYS_USB_AUTO 2
+  # (MAVLink on USB) or a TELEM2 serial link (MAV_1_CONFIG = TELEM 2), with
+  # MAVROS_FCU_URL pointing at it, e.g. MAVROS_FCU_URL=/dev/ttyTHS1:921600.
+  mavros:
+    <<: *ips-common
+    profiles: [mavros]
+    pull_policy: never
+    command:
+      - roslaunch
+      - ips_mavros_link
+      - mavros.launch
+      - fcu_url:=${MAVROS_FCU_URL:-/dev/ttyACM0:57600}
+    stop_grace_period: 20s
