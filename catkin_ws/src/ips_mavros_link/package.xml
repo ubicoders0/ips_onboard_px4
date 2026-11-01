@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>ips_mavros_link</name>
+  <version>0.1.0</version>
+  <description>
+    Forwards one IPS cube pose from the bridge (/ips/cube_&lt;id&gt;/pose, ENU,
+    ips_ros1_bridge --enu) to MAVROS as vision pose (/mavros/vision_pose/pose),
+    and optionally its velocity (/mavros/vision_speed/speed_twist). Node
+    `ips_to_mavros`; launch/onboard.launch starts it with the bridge.
+  </description>
+  <maintainer email="hylee101001@gmail.com">el</maintainer>
+  <license>TODO</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+
+  <exec_depend>rospy</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <!-- onboard.launch starts the bridge; mavros.launch includes mavros's px4.launch. -->
+  <exec_depend>ips_ros1_bridge</exec_depend>
+  <exec_depend>mavros</exec_depend>
+</package>
