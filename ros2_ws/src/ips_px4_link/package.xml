@@ -3,7 +3,7 @@
 <package format="3">
   <name>ips_px4_link</name>
   <version>0.1.0</version>
-  <description>Forwards the bridge's FRD cube pose (position, orientation, optionally velocity) to PX4 as px4_msgs/VehicleOdometry (NED) on /fmu/in/vehicle_visual_odometry.</description>
+  <description>Forwards the bridge's FRD cube pose (position, orientation, optionally velocity) to PX4 as px4_msgs/VehicleOdometry (NED) on /fmu/in/vehicle_visual_odometry, and publishes PX4's fused pose (vehicle_local_position, vehicle_attitude) back to the IPS server as a custom/CubePoses cube over Zenoh.</description>
   <maintainer email="hylee101001@gmail.com">ips_onboard maintainers</maintainer>
   <license>TODO</license>
 
@@ -12,6 +12,9 @@
   <depend>px4_msgs</depend>
   <exec_depend>ros2launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
+  <!-- px4_to_ips uses the bridge's zenoh_io (session config) and the
+       protobuf modules in /app/gen; eclipse-zenoh and protobuf are
+       pip-installed by the Dockerfile. -->
   <exec_depend>ips_ros2_bridge</exec_depend>
 
   <test_depend>python3-pytest</test_depend>

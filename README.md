@@ -7,19 +7,27 @@ marker detections), converts each frame to an `ips_msgs` message, and publishes 
 under `/ips`. For each tracked cube it also publishes a `PoseStamped`, a
 `TwistStamped` and a tf frame. It runs in a Docker container on the vehicle's
 companion computer (Jetson or Raspberry Pi, aarch64) next to the PX4 flight
-controller, and publishes nothing back to the IPS server.
+controller.
 
 The same container also feeds the PX4 flight controller: the node `ips_to_px4`
 sends the tracked cube's pose to PX4 over the USB cable through the uXRCE-DDS
 agent, and PX4's topics come back into ROS 2 (see [PX4 link](#px4-link)).
 
+One thing goes back to the IPS server: the node `px4_to_ips` publishes PX4's
+fused position and attitude over Zenoh as a `custom/CubePoses` message with
+one cube, the same id as the tracked cube (or -1 and `alive` false while the
+IPS does not detect it), in the server's own axis convention, so that the server can
+draw PX4's estimate next to the cube the cameras track (see
+[PX4's estimate back to the IPS server](#px4s-estimate-back-to-the-ips-server);
+the server needs a small addition to show it).
+
 This branch (`ros2`) is a plain ROS 2 project. The swarmbotix (`sb`) workspace and
 the Rust `cube_poses_printer` live on `main`.
 
-> **Status.** The FMU on the drone still runs an **older firmware**: it has not
-> been flashed with the PX4 fork's current build. Until `./flash.sh` has been
-> run once (see [Flash the FMU](#flash-the-fmu)), the PX4 side does not behave as
-> described here.
+> **Status.** The FMU on the drone runs the PX4 fork's firmware (flashed with
+> `./flash.sh`, see [Flash the FMU](#flash-the-fmu)) and H-Flow-only Position
+> mode has been flown on it. Re-run `./flash.sh` after any change to the boot
+> profile, the module or the message.
 
 Related documents:
 
@@ -91,6 +99,9 @@ that is unset on the host stays unset in the container, so the default applies.
 | `IPS_CUBE_ID` | Cube whose pose `ips_to_px4` sends to PX4 (`/ips/cube_<id>/pose`). | `0` |
 | `IPS_SEND_ORIENTATION` | `1`: `ips_to_px4` sends the cube orientation as `q`; `0`: `q[0]` NaN. | `1` |
 | `IPS_SEND_VELOCITY` | `1`: `ips_to_px4` sends `/ips/cube_<id>/velocity` as the NED velocity; `0`: NaN. | `0` |
+| `IPS_PX4_FRAME` | Axis convention `px4_to_ips` publishes in: `FRU`, `FRD` or `RDF`. Keep it equal to the server's `output_frame.yaml` (the bridge logs it: `cube poses arrive as FRU`). | `FRU` |
+| `IPS_PX4_LEVER_ARM` | Cube centre relative to the FMU, body FRD, metres, `x,y,z`, as `EKF2_EV_POS_X/Y/Z`. | `0,0,-0.20` |
+| `IPS_PX4_ZENOH_KEY` | Zenoh key `px4_to_ips` publishes on. | `jon/fmc/ros2/zenoh/px4_cube_poses` |
 
 ```bash
 IPS_DEVICE=elcom ZENOH_CONNECT=tcp/192.168.1.10:7447 ROS_DOMAIN_ID=3 docker compose up
@@ -242,7 +253,7 @@ memory), which never crosses the LAN.
 | [`ros2_ws/src/ips_msgs`](ros2_ws/src/ips_msgs) | ament_cmake: the ROS 2 mirrors of the protobuf messages |
 | [`ros2_ws/src/ips_ros2_bridge`](ros2_ws/src/ips_ros2_bridge) | ament_python: the bridge (`zenoh_io`, `convert`, `frames`, `node`) and its tests |
 | [`ros2_ws/src/px4_msgs`](ros2_ws/src/px4_msgs) | ament_cmake: PX4's messages, `msg/` copied from the PX4 fork (see [PX4 link](#px4-link)) |
-| [`ros2_ws/src/ips_px4_link`](ros2_ws/src/ips_px4_link) | ament_python: the node `ips_to_px4` (`convert`, `node`), the launch file `onboard.launch.py` and its tests |
+| [`ros2_ws/src/ips_px4_link`](ros2_ws/src/ips_px4_link) | ament_python: the nodes `ips_to_px4` (`convert`, `node`) and `px4_to_ips` (`feedback`, `feedback_node`), the launch file `onboard.launch.py` and their tests |
 
 In the image, `/app/gen` holds the protobuf Python modules (every `.proto` under
 `messages/`, include root `messages/`, so `custom/CubePoses.proto` becomes
@@ -266,9 +277,14 @@ docker run --rm --network none --entrypoint bash ips_ros2_bridge:latest -c \
 ```
 
 The `ips_px4_link` tests cover the `VehicleOdometry`
-field values: position, the quaternion reorder and normalisation, and when
-velocity is filled or NaN. They need no ROS (plain `pytest` in
-`ros2_ws/src/ips_px4_link` runs them too):
+field values (position, the quaternion reorder and normalisation, and when
+velocity is filled or NaN) and, for `px4_to_ips`, the FRD -> FRU / RDF / FRD
+inverse (round trip against the bridge's `frames.py`, and the quaternion
+against `C R C^T`), the lever arm under roll, pitch and yaw, the PX4
+(w, x, y, z) -> (x, y, z, w) reorder, the tracker's Euler convention and the
+Zenoh key check. They need no ROS (plain `pytest` in
+`ros2_ws/src/ips_px4_link` runs them too; it finds `frames.py` in the sibling
+`ips_ros2_bridge` folder):
 
 ```bash
 docker run --rm --network none --entrypoint bash ips_ros2_bridge:latest -c \
@@ -319,10 +335,10 @@ picks it up and the topic appears under `/ips`.
 `docker compose up -d` starts one container, `onboard`, whose command is
 `ros2 launch ips_px4_link onboard.launch.py`
 ([`ros2_ws/src/ips_px4_link/launch/onboard.launch.py`](ros2_ws/src/ips_px4_link/launch/onboard.launch.py)).
-The launch file runs three programs side by side. Together they send the
+The launch file runs four programs side by side. Together they send the
 tracked cube's position and orientation (and, if enabled, its velocity) to the
-PX4 flight controller over the USB cable, and bring PX4's topics back into
-ROS 2. Whether PX4's estimator EKF2 fuses them is decided on the PX4 side, by
+PX4 flight controller over the USB cable, bring PX4's topics back into
+ROS 2, and publish PX4's estimate back to the IPS server over Zenoh. Whether PX4's estimator EKF2 fuses them is decided on the PX4 side, by
 the `FUSE_IPS` and `FUSE_HFLOW` switches of the firmware's boot profile
 `rc.ubicoders_ips` (switches `IPS`, `HFLOW`, `FUSE_IPS`, `FUSE_HFLOW`; fusion
 cases 0 none, 1 IPS, 2 H-Flow, 3 both; see
@@ -333,13 +349,14 @@ cases 0 none, 1 IPS, 2 H-Flow, 3 both; see
 |---|---|---|---|
 | `ips_bridge` | the bridge | Zenoh (ws-ips) | `/ips/cube_<id>/pose` in `ips_frd` (FRD) |
 | `ips_to_px4` | node `ips_to_px4` of `ips_px4_link` | `/ips/cube_<IPS_CUBE_ID>/pose`, `/ips/cube_<IPS_CUBE_ID>/velocity` | `/fmu/in/vehicle_visual_odometry` |
+| `px4_to_ips` | node `px4_to_ips` of `ips_px4_link` | `/fmu/out/vehicle_local_position_v1`, `/fmu/out/vehicle_attitude` | Zenoh `jon/fmc/ros2/zenoh/px4_cube_poses` (`custom/CubePoses`, cube `IPS_CUBE_ID`, or -1 while the IPS does not detect it) |
 | `agent` | `MicroXRCEAgent serial --dev /dev/ttyACM0 -b 921600` | `/fmu/in/*` topics, the FMU's USB serial port | the FMU's USB serial port, `/fmu/out/*` topics |
 
 ```bash
-docker compose up -d                          # the container, all three processes
+docker compose up -d                          # the container, all four processes
 docker compose ps
-docker compose logs -f                        # lines are prefixed [ips_bridge-1], [ips_to_px4-2], [agent-3]
-docker compose stop                           # Ctrl+C equivalent: ros2 launch stops all three
+docker compose logs -f                        # lines are prefixed [bridge-1], [ips_to_px4-2], [px4_to_ips-3], [agent-4]
+docker compose stop                           # Ctrl+C equivalent: ros2 launch stops all four
 docker compose exec onboard /app/entrypoint.sh \
   ros2 launch ips_px4_link onboard.launch.py --show-args   # launch arguments
 ```
@@ -434,6 +451,124 @@ a placeholder until measured; EKF2 then rotates that lever arm by its own
 attitude on every sample, which a constant offset in the bridge could not do
 once the drone banks.
 
+### PX4's estimate back to the IPS server
+
+`px4_to_ips` turns PX4's fused state into one cube pose the IPS server can
+draw next to its own cube, comparable one to one:
+
+1. **In.** `/fmu/out/vehicle_local_position_v1` (`VehicleLocalPosition` has
+   `MESSAGE_VERSION` 1, hence the suffix): the FMU's position `x, y, z` and
+   velocity `vx, vy, vz`, NED. `/fmu/out/vehicle_attitude`: `q` (w, x, y, z),
+   body FRD -> NED. Each local position sample triggers one message; the
+   latest attitude is used while it is less than 0.2 s old (reception time).
+2. **Lever arm.** PX4 estimates the FMU; the IPS measures the cube centre,
+   `EKF2_EV_POS_X/Y/Z` = (0, 0, -0.20) from the FMU in body FRD. The node adds
+   it back, rotated by the attitude: `p_cube = p_fmu + R(q) * (0, 0, -0.20)`
+   (`IPS_PX4_LEVER_ARM`, keep it equal to the PX4 parameters).
+3. **Frame.** NED is the bridge's `ips_frd` (FRD) by construction while PX4
+   fuses the IPS (cases 1 and 3), and the cube body is the drone's FRD body.
+   The node applies the exact inverse of the bridge's `frames.py`, FRD -> the
+   label in `IPS_PX4_FRAME`, which must be what the server's
+   `output_frame.yaml` names (`FRU` on the server now):
+
+   | From FRD | `FRU` (server now) | `RDF` (board) | `FRD` |
+   |---|---|---|---|
+   | x forward (north) | x | -y | x |
+   | y right (east) | y | x | y |
+   | z down | -z | z | z |
+   | quaternion (x, y, z, w) | (-x, -y, z, w) | (y, -x, z, w) | unchanged |
+
+   FRU is its own inverse (one flipped axis, a reflection, so the quaternion's
+   vector part is mirrored and its angle reversed); RDF is `C^T` of the
+   bridge's `C` = Rz(+90 deg). The tests check that `frames.to_frd_*` of what
+   the node sends gives back the FRD pose.
+
+One `custom/CubePoses` (the server's own type, `messages/custom/CubePoses.proto`)
+per local position sample, `put` on `jon/fmc/ros2/zenoh/px4_cube_poses`
+(`IPS_PX4_ZENOH_KEY`) with the encoding `application/protobuf;ros2/custom/CubePoses`,
+over the bridge's Zenoh session settings (multicast scouting, or
+`ZENOH_CONNECT`):
+
+| Field | Value |
+|---|---|
+| `stamp_sec`, `stamp_nanosec` | the Jetson's wall clock (ROS time) at reception of the local position |
+| `frame_seq` | this node's message count, from 1 |
+| `frame` | `IPS_PX4_FRAME` (`FRU`) |
+| `cubes` | one `CubePose`: |
+| `cube_id` | `IPS_CUBE_ID`, the tracked cube, while the IPS detects it (a pose on `/ips/cube_<id>/pose` in the last 0.5 s; the bridge publishes one only for alive cubes); else -1, which the proto's `uint32` field carries as 4294967295 |
+| `alive` | true while the IPS detects the cube and PX4 sets `xy_valid` and `z_valid` and a fresh attitude is there. False while PX4's position is not valid (pose fields unset, as the tracker does) and while the IPS does not detect the cube (`cube_id` -1; the pose fields stay filled with PX4's estimate for consumers that want it) |
+| `position` | the cube centre (lever arm applied), in `frame` |
+| `orientation` | `q` reordered to (x, y, z, w), normalised, relabelled into `frame` |
+| `rotation` | the same rotation, 3x3 row-major, body -> world |
+| `euler_deg` | XYZ Euler degrees of `rotation` (`R = Rx * Ry * Rz`, the tracker's convention) |
+| `velocity` | PX4's `vx, vy, vz` relabelled into `frame` while `v_xy_valid` and `v_z_valid`; unset otherwise. It is the FMU's velocity: the lever-arm term `omega x r` (up to 0.2 m/s per rad/s) is not added |
+| `last_seen_sec`, `last_seen_nanosec` | the stamp of the last message with `alive` true (0 before) |
+| `marker_ids`, `num_cameras`, `residual_rms` | empty, 0, 0 (no cameras involved) |
+
+Nothing is published while no local position arrives (FMU not connected). The
+position is only comparable with the IPS while PX4 fuses the IPS (cases 1 and
+3): in case 2 PX4's origin and north are its own. The stamp is the Jetson's
+clock, so it lines up with the server's capture stamps only as far as the two
+clocks agree (NTP). It logs its settings at start, the first attitude, the
+first IPS pose of the cube, the first local position with what it sent, a
+count every 5 s (how many carried the cube id and how many -1), and warns every 5 s while
+no local position arrives.
+
+**What the server needs.** ws-ips only publishes; nothing on the server
+subscribes to this key, and there is no input for external poses (its README:
+"This repository ends at that key"). `ips_track` subscribes to the detectors'
+markers only, and `ips_viz`, the Rerun logger, to exactly
+`<device>/ws_ips/ips_track/zenoh/cube_poses`. So `ips_viz` needs one addition
+(in `modules/ips_viz/src/main.rs` and `visualize.rs`):
+
+1. Open a second `CubePosesSubscriber` on the session it already has, with
+   `TopicOverrides { full: Some("jon/fmc/ros2/zenoh/px4_cube_poses".into()), .. }`.
+2. In the main loop, `try_recv_latest()` it like `cube_poses`, decode
+   `CubePoses`, map it to the board frame with
+   `OutputFrame::from_name(&msg.frame)?.to_board(&msg.cubes)` (as for the
+   tracker), and log the cubes.
+3. Log them under their own entity root, for example `world/px4/<id>`, not
+   `world/cubes`: `log_cubes` starts every message with
+   `Clear::recursive("world/cubes")`, so the two streams would erase each
+   other's boxes. Giving `log_cubes` the root as a parameter is enough; the
+   plots need their own root too, since the id is the same as the tracked
+   cube's. Log them on the tracker's last `frame_seq`, so that on the `frame`
+   timeline PX4's cube sits at the same tick as the tracked one.
+
+The Jetson's and the server's Zenoh sessions already find each other (the
+bridge receives the server's topics), so no router change is needed. Before
+that addition the messages go out and nobody on the server listens. On the
+Jetson, check them with a Zenoh subscriber in the container:
+
+```bash
+docker compose exec onboard /app/entrypoint.sh python3 -c '
+import time, zenoh
+from custom.CubePoses_pb2 import CubePoses
+s = zenoh.open(zenoh.Config())
+s.declare_subscriber("jon/fmc/ros2/zenoh/px4_cube_poses",
+    lambda x: print(x.encoding, CubePoses.FromString(x.payload.to_bytes())))
+time.sleep(5)'
+```
+
+The default key is outside `<device>/ws_ips/*`, so the bridge does not
+mirror it into `/ips`. Keep it that way: under a key the bridge subscribes
+to, the bridge would republish PX4's cube as `/ips/cube_<IPS_CUBE_ID>/pose`,
+the very topic `ips_to_px4` forwards, and PX4 would be fed its own estimate
+as vision.
+
+To test without the FMU, publish a fake pair, best effort as PX4 does. The
+attitude must be less than 0.2 s old when the local position arrives, so it
+runs as a 50 Hz stream in the background:
+
+```bash
+docker compose exec -d onboard /app/entrypoint.sh ros2 topic pub -r 50 --times 500 --qos-reliability best_effort \
+  /fmu/out/vehicle_attitude px4_msgs/msg/VehicleAttitude '{q: [1.0, 0.0, 0.0, 0.0]}'
+docker compose exec onboard /app/entrypoint.sh ros2 topic pub --once --qos-reliability best_effort \
+  /fmu/out/vehicle_local_position_v1 px4_msgs/msg/VehicleLocalPosition \
+  '{xy_valid: true, z_valid: true, x: 1.0, y: 2.0, z: -1.0}'
+docker compose logs onboard | grep px4_to_ips    # ... alive at FRU (1.000, 2.000, 1.200) m ...
+```
+
 ### Topics
 
 - **`/fmu/in/*`** go from ROS 2 into PX4. Only `/fmu/in/vehicle_visual_odometry`
@@ -489,7 +624,7 @@ per-case checks with expected numbers are in
 
 ### Flash the FMU
 
-The FMU still runs an older firmware until this has been run once.
+Run this after any change to the PX4 fork so the FMU matches the tree.
 [`flash.sh`](flash.sh) builds the PX4 fork (`/home/el/Github/PX4-Autopilot`,
 target `px4_fmu-v5_default`) in that repo's dev container and uploads it over
 the FMU's USB port, which the agent has to give up first. The firmware's boot
@@ -549,6 +684,14 @@ A file removed from the fork has to be deleted from `msg/` by hand. The
   Check `ls /dev/ttyACM*`.
 - **The agent restarts over and over.** `/dev/ttyACM0` is missing (FMU not
   connected) or held by another program.
+- **`px4_to_ips` warns `no local position`.** No PX4 session (see the agent
+  lines), or the topic name: the local position is
+  `/fmu/out/vehicle_local_position_v1`. With the FMU connected, check
+  `ros2 topic hz --qos-reliability best_effort /fmu/out/vehicle_local_position_v1`.
+- **`px4_to_ips` sends `alive` false.** With `cube_id` 4294967295 (-1): the IPS
+  does not detect the cube (no pose on `/ips/cube_<IPS_CUBE_ID>/pose` in the
+  last 0.5 s). With the real id: PX4's `xy_valid` / `z_valid` are false (no
+  position aiding yet, or case 0), or no attitude in the last 0.2 s.
 - **`ips_to_px4` warns `no pose`.** Check
   `ros2 topic echo --qos-reliability best_effort /ips/cube_<id>/pose`, the
   `IPS_CUBE_ID`, and that the IPS marks the cube alive.

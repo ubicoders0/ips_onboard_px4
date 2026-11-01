@@ -5,7 +5,7 @@
 #     every argument passed on, so `docker compose run --rm onboard --device elcom` works;
 #   - otherwise: execs the arguments as a command. The `onboard` service passes
 #     `ros2 launch ips_px4_link onboard.launch.py`, which starts the bridge,
-#     ips_to_px4 and MicroXRCEAgent together.
+#     ips_to_px4, px4_to_ips and MicroXRCEAgent together.
 # `docker compose run --rm <service> <args>` replaces the service command, so
 # the args arrive here.
 set -e

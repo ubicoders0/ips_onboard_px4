@@ -1,6 +1,7 @@
 # ips_ros2_bridge image: ROS 2 Jazzy + zenoh + protobuf + px4_msgs. One image
-# for every compose service: the bridge (ips_ros2_bridge), the PX4 link node
-# (ips_px4_link) and the uXRCE-DDS agent (the base image's MicroXRCEAgent).
+# for every compose service: the bridge (ips_ros2_bridge), the PX4 link nodes
+# (ips_px4_link: ips_to_px4, and px4_to_ips, which also uses zenoh and the
+# protobuf modules) and the uXRCE-DDS agent (the base image's MicroXRCEAgent).
 # The build context is the repository root (compose.yaml: context .), so every
 # COPY path below is repo-relative:
 #

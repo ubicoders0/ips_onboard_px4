@@ -132,6 +132,19 @@ pose into the PX4 message `VehicleOdometry` and publishes it on
 **orientation** (on by default, parameter `send_orientation`) and, only if
 enabled, the **velocity** (off by default, parameter `send_velocity`).
 
+The third node, **`px4_to_ips`** (same package), goes the other way and is
+the one thing this repo sends back to the IPS server. It reads PX4's fused
+state, `/fmu/out/vehicle_local_position_v1` (the FMU's position and velocity,
+NED; the `_v1` because that message has version 1) and
+`/fmu/out/vehicle_attitude`, adds the lever arm back so the point is the cube
+centre again, relabels it into the server's axis convention (`FRU`), and
+publishes it over Zenoh as a `CubePoses` protobuf with one cube, the tracked
+cube's id (or -1 with `alive` false while the IPS does not detect it), on
+`jon/fmc/ros2/zenoh/px4_cube_poses` (section 3, "The way back"). Rerun on the
+server can then draw PX4's estimate next to the cube the cameras see, once
+the server's `ips_viz` subscribes to that key (README, "PX4's estimate back to
+the IPS server").
+
 On the FMU, **EKF2**, PX4's state estimator, is the module that combines
 sensors into the position the drone actually flies on. It reads
 `vehicle_visual_odometry` and, depending on the boot switches (section 4),
@@ -179,6 +192,7 @@ The same path as a table:
 | 6 | FMU | `ekf2` (stock, no source change) | `vehicle_visual_odometry`, `vehicle_optical_flow`, `distance_sensor`, IMU | uORB `vehicle_local_position`, `estimator_status_flags` |
 | 7 | FMU | `ubicoders_ips_debug` (new) | the topics of rows 5 and 6, and the two H-Flow topics | uORB `ubicoders_ips_debug` |
 | 8 | FMU to Jetson | `uxrce_dds_client` + agent | uORB `ubicoders_ips_debug` | ROS 2 `/fmu/out/ubicoders_ips_debug` |
+| 9 | Jetson to IPS server | `px4_to_ips` (`ips_px4_link`) | `/fmu/out/vehicle_local_position_v1`, `/fmu/out/vehicle_attitude` | Zenoh `jon/fmc/ros2/zenoh/px4_cube_poses` (`CubePoses`, same cube id or -1, FRU, cube centre) |
 
 What `ips_to_px4` puts in each `VehicleOdometry`, one per incoming pose:
 
@@ -262,6 +276,23 @@ the correction stays right when the drone tilts, which a constant offset on
 the Jetson could not do. Strictly, the offset is relative to EKF2's body
 origin, which is the FMU's IMU while the `EKF2_IMU_POS_*` parameters keep their
 stock value 0.
+
+**The way back.** `px4_to_ips` undoes these steps for PX4's estimate. It adds
+the lever arm rotated by PX4's attitude, `p_cube = p_fmu + R(q) * (0, 0, -0.20)`
+(`IPS_PX4_LEVER_ARM`, kept equal to `EKF2_EV_POS_*`), takes NED as `ips_frd`,
+reorders `q` from (w, x, y, z) to (x, y, z, w), and applies the exact inverse
+of the bridge's relabelling for the server's convention (`IPS_PX4_FRAME`,
+default `FRU`, what the server's `output_frame.yaml` says now):
+
+| From FRD | to `FRU` | to `RDF` (board) | to `FRD` |
+|---|---|---|---|
+| position, velocity (x, y, z) | (x, y, −z) | (y, −x, z) | unchanged |
+| quaternion (x, y, z, w) | (−x, −y, z, w) | (y, −x, z, w) | unchanged |
+
+The result is the cube centre in the same convention as the server's own
+cubes, so PX4's cube and the tracked cube can be compared one to one. This only
+holds while PX4 fuses the IPS (cases 1 and 3, section 5); in case 2 PX4's
+origin and north are its own.
 
 ---
 
@@ -467,10 +498,10 @@ packages are compiled with **colcon**, the ROS 2 build tool, from the folder
 |---|---|
 | [`ros2_ws/src/ips_ros2_bridge/`](ros2_ws/src/ips_ros2_bridge) | The bridge: Zenoh to `/ips/*`, plus the derived `/ips/cube_<id>/pose`, `/velocity` and tf in frame `ips_frd` (`frames.py` does the relabelling, with tests). |
 | [`ros2_ws/src/ips_ros2_bridge/PX4_FRAMES.md`](ros2_ws/src/ips_ros2_bridge/PX4_FRAMES.md) | The frame conversion step by step, and the PX4 side of it. |
-| [`ros2_ws/src/ips_px4_link/`](ros2_ws/src/ips_px4_link) | New package. `convert.py`: the `VehicleOdometry` field values (pure Python). `node.py`: the node `ips_to_px4` with parameters `cube_id` (`IPS_CUBE_ID`), `send_orientation` (`IPS_SEND_ORIENTATION`, default on), `send_velocity` (`IPS_SEND_VELOCITY`, default off). `launch/onboard.launch.py`: starts the bridge, `ips_to_px4` and the agent together (the agent is restarted 2 s after it exits). `test/`: position, quaternion reorder and normalisation, velocity on / off / too old. |
+| [`ros2_ws/src/ips_px4_link/`](ros2_ws/src/ips_px4_link) | New package. `convert.py`: the `VehicleOdometry` field values (pure Python). `node.py`: the node `ips_to_px4` with parameters `cube_id` (`IPS_CUBE_ID`), `send_orientation` (`IPS_SEND_ORIENTATION`, default on), `send_velocity` (`IPS_SEND_VELOCITY`, default off). `feedback.py`: PX4's state -> one `CubePose` in the server's convention, lever arm applied (pure Python). `feedback_node.py`: the node `px4_to_ips` with parameters `cube_id` (`IPS_CUBE_ID`, the tracked cube; sent as -1 while the IPS does not detect it), `frame` (`IPS_PX4_FRAME`, default `FRU`), `lever_arm` (`IPS_PX4_LEVER_ARM`, default `0,0,-0.20`), `zenoh_key` (`IPS_PX4_ZENOH_KEY`, default `jon/fmc/ros2/zenoh/px4_cube_poses`). `launch/onboard.launch.py`: starts the bridge, `ips_to_px4`, `px4_to_ips` and the agent together (the agent is restarted 2 s after it exits). `test/`: position, quaternion reorder and normalisation, velocity on / off / too old; the FRD -> server-frame inverse against the bridge's `frames.py`, the lever arm. |
 | [`ros2_ws/src/px4_msgs/`](ros2_ws/src/px4_msgs) | The `px4_msgs` package with every `.msg` from the fork's `msg/`, including `UbicodersIpsDebug.msg`, byte for byte. |
 | [`Dockerfile`](Dockerfile) | Builds `px4_msgs` in its own stage (10 to 30 minutes on the Jetson, rerun only when it changes), then the other packages. |
-| [`compose.yaml`](compose.yaml), [`.env`](.env) | One service, `onboard`, running `ros2 launch ips_px4_link onboard.launch.py`, with `/dev` mounted, `privileged` and the `dialout` group for the USB port; `.env` sets `IPS_CUBE_ID=1`. |
+| [`compose.yaml`](compose.yaml), [`.env`](.env) | One service, `onboard`, running `ros2 launch ips_px4_link onboard.launch.py` (four processes), with `/dev` mounted, `privileged` and the `dialout` group for the USB port; `.env` sets `IPS_CUBE_ID=1`. |
 | [`entrypoint.sh`](entrypoint.sh) | Sources ROS 2 and the workspace, then runs the bridge alone (no arguments, or flags) or the given command. |
 | [`flash.sh`](flash.sh) | Flashes the firmware onto the FMU and restarts `onboard` (section 8). |
 
@@ -515,11 +546,12 @@ sequenceDiagram
     F->>F: boot: rc.ubicoders_ips prints the case,<br/>starts uxrce_dds_client + ubicoders_ips_debug
     Q->>F: QGC connects over the telemetry radio
     S->>S: ws-ips running, cube visible to the cameras
-    J->>J: docker compose up -d (bridge, ips_to_px4, agent)
+    J->>J: docker compose up -d (bridge, ips_to_px4, px4_to_ips, agent)
     J-->>F: agent and client connect over USB
     J-->>F: /fmu/in/vehicle_visual_odometry flows
     F->>F: EKF2 starts fusing per the FUSE switches
     F-->>J: /fmu/out/ubicoders_ips_debug flows back
+    J-->>S: px4_to_ips: PX4's estimate as the same cube (Zenoh)
     J->>J: ros2 topic echo /fmu/out/ubicoders_ips_debug
     Q->>F: MAVLink Console: listener ubicoders_ips_debug
 ```
@@ -528,7 +560,7 @@ The commands, on the Jetson from this repo:
 
 ```bash
 docker compose up -d
-docker compose logs -f        # [ips_bridge-1], [ips_to_px4-2], [agent-3]; the agent logs a session once the FMU is up
+docker compose logs -f        # [bridge-1], [ips_to_px4-2], [px4_to_ips-3], [agent-4]; the agent logs a session once the FMU is up
 docker compose exec onboard /app/entrypoint.sh \
   ros2 topic echo --qos-reliability best_effort /fmu/out/ubicoders_ips_debug
 docker compose exec onboard /app/entrypoint.sh \
